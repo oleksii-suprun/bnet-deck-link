@@ -1,0 +1,8 @@
+.vscode/
+.idea/
+
+# Python bytecode caches
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.ruff_cache/
