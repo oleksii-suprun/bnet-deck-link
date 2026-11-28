@@ -4,7 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bnet_deck_link.core import Game, link, windows_path
+from bnet_deck_link.discovery import Game, windows_path
+from bnet_deck_link.shortcuts import link
 from bnet_deck_link.products import installations
 from bnet_deck_link.vdf import encode, shortcut_entries
 
@@ -42,4 +43,4 @@ class Validation(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "cmd.exe"):
                 link([steam], games)
             self.assertFalse((steam / "userdata/123/config/shortcuts.vdf").exists())
-            self.assertFalse((good / "drive_c/bnet-deck-link").exists())
+            self.assertEqual(list((good / "drive_c").glob("*.bat")), [])

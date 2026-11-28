@@ -1,3 +1,4 @@
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -49,9 +50,10 @@ class Restart(unittest.TestCase):
 class Reopen(unittest.TestCase):
     @patch.dict("os.environ", {"XDG_RUNTIME_DIR": "/run/user/1000"})
     @patch("bnet_deck_link.steam.shutil.which", return_value="/usr/bin/systemd-run")
-    @patch("bnet_deck_link.steam.running", return_value=True)
     @patch("bnet_deck_link.steam.subprocess.Popen")
-    def test_steam_gets_its_own_app_scope(self, popen, running, which):
+    def test_steam_gets_its_own_app_scope(self, popen, which):
+        # systemd-run keeps running as Steam: no fallback start.
+        popen.return_value.wait.side_effect = subprocess.TimeoutExpired("systemd-run", 3)
         reopen(["/usr/bin/steam"])
         (call,) = popen.call_args_list
         command = call.args[0]
@@ -60,11 +62,17 @@ class Reopen(unittest.TestCase):
         self.assertEqual(command[-2:], ["--", "/usr/bin/steam"])
 
     @patch.dict("os.environ", {"XDG_RUNTIME_DIR": "/run/user/1000"})
-    @patch("bnet_deck_link.steam.time.sleep")
-    @patch("bnet_deck_link.steam.time.monotonic", side_effect=[0, 5, 11])
     @patch("bnet_deck_link.steam.shutil.which", return_value="/usr/bin/systemd-run")
-    @patch("bnet_deck_link.steam.running", return_value=False)
     @patch("bnet_deck_link.steam.subprocess.Popen")
-    def test_falls_back_when_scope_fails(self, popen, running, which, monotonic, sleep):
+    def test_falls_back_when_scope_fails(self, popen, which):
+        popen.return_value.wait.return_value = 1
         reopen(["/usr/bin/steam"])
+        self.assertEqual(popen.call_count, 2)
         self.assertEqual(popen.call_args_list[-1].args[0], ["/usr/bin/steam"])
+
+    @patch("bnet_deck_link.steam.shutil.which", return_value=None)
+    @patch("bnet_deck_link.steam.subprocess.Popen")
+    def test_plain_start_without_systemd(self, popen, which):
+        reopen(["/usr/bin/steam"])
+        (call,) = popen.call_args_list
+        self.assertEqual(call.args[0], ["/usr/bin/steam"])

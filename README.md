@@ -1,100 +1,97 @@
 # bnet-deck-link
 
-Lightweight CLI with no third-party runtime dependencies. Run from this checkout:
+Adds every installed Battle.net game to the Steam library on a Steam Deck (or any
+Linux PC), so one press of Play starts Battle.net and goes straight into the game.
+
+It generalises [wow-forever-deck](https://github.com/mariojankovic/wow-forever-deck)
+to all Battle.net games: everything that script needs hard-coded (prefix, Battle.net
+folder, Steam user, game) is discovered from your existing setup.
+
+## Requirements
+
+- Battle.net installed as a non-Steam game in a Proton prefix (for example with
+  NonSteamLaunchers), signed in.
+- Python 3.10+ (included in SteamOS). No other dependencies, no administrator access.
+
+## Usage
+
+In Desktop Mode, from a checkout of this repository:
 
 ```sh
-./bnet-deck-link
+./bnet-deck-link --dry-run   # preview
+./bnet-deck-link             # add or update the shortcuts
 ```
 
-Python 3.10+ is used automatically by the executable; there is no need to invoke
-Python yourself. To run `bnet-deck-link` from any directory, optionally symlink
-the executable into a directory on your `PATH`, for example:
+If changes are needed, Steam is closed normally, the shortcuts are written, and Steam
+is started again. A running game or Battle.net blocks this, so nothing is interrupted.
+
+| Option | What it does |
+|---|---|
+| `--dry-run` | Show what would change without writing anything. |
+| `--status` | Show each shortcut this tool created and whether its files exist. |
+| `--remove` | Remove every shortcut, Proton setting and launch script this tool created. |
+| `--proton NAME` | Save a compatibility tool for the shortcuts, e.g. `proton_experimental`. By default nothing is saved and Steam uses its default. |
+| `--launch-delay SECONDS` | Wait before repeating the launch request (default 15). Raise it if the game waits for Play. |
+| `--scan-root PATH` | Also scan this location. |
+| `-v`, `--verbose` | Show scan and discovery diagnostics. |
+
+To run it from anywhere, link it into a directory on your `PATH`:
 
 ```sh
 mkdir -p ~/.local/bin
 ln -s "$PWD/bnet-deck-link" ~/.local/bin/bnet-deck-link
 ```
 
-Ensure `~/.local/bin` is on your `PATH`. No administrator access is required.
-
-Use `--status` to show each created shortcut (target, start folder, launch options,
-Proton version), whether its scripts exist, and any other `cmd.exe` launchers to compare.
-Use `--remove` to delete every shortcut, Proton setting and launch script the tool
-created (combine with `--dry-run` to preview; the initial `.bak` backups are kept).
-Use `--dry-run` to preview, `-v` / `--verbose` for detailed scan diagnostics,
-`--help` for options, and `--scan-root /path` for
-additional storage. When changes are needed, the command closes Steam normally,
-waits for it to exit, writes shortcuts, and reopens it in its own app session
-(not as a child of the terminal, which made the desktop ask to share the screen with it). Dry runs and unchanged
-libraries do not restart Steam. Active games or Battle.net block the restart so
-playing, authentication and updates are not interrupted. A shutdown timeout
-leaves shortcuts untouched. Use Desktop Mode if Game Mode immediately relaunches
-Steam.
-
 ## How a shortcut launches
 
-Each shortcut runs the Battle.net prefix's own `cmd.exe` through Proton, with
-`STEAM_COMPAT_DATA_PATH` pointing at that prefix, so Steam starts it exactly like
-your Battle.net shortcut (Steam Linux Runtime, overlay, Game Mode focus, Steam Input).
-`cmd.exe` runs a small script written to `C:\` in the prefix, the same
-approach as [wow-forever-deck](https://github.com/mariojankovic/wow-forever-deck): it
-starts Battle.net with `--exec="launch <code>"`, and repeats that request after 15
-seconds, because on a cold start Battle.net is still signing in and only selects the
-game. The shortcut starts in Battle.net's own folder and the scripts call
-`.\Battle.net.exe`, so Battle.net installed outside the prefix (for example
-`~/Battle.net`) works too. Battle.net stays the foreground process, so Steam treats
-it as the running game. If the game still waits for Play, raise the delay with
-`--launch-delay SECONDS` and run again.
+The shortcut is the same as wow-forever-deck's: Steam runs the Battle.net prefix's
+`cmd.exe` through Proton (`STEAM_COMPAT_DATA_PATH` points at the prefix), starting in
+Battle.net's folder. `cmd.exe` runs a script written to the prefix's `C:\`:
 
-This matches wow-forever-deck's `install.py`: the same shortcut fields,
-target, start folder and launch options; the same two scripts in the prefix's `C:\`
-(named `bnet-launch-<game>.bat` and `bnet-<game>-delay.bat`, so they never clash with
-wow-forever-deck's own); and no Proton setting is saved, so Steam runs the shortcuts
-with its default (Proton Stable). `--proton NAME` saves a specific version, like
-wow-forever-deck's option. Shortcuts are recognised by their launch options.
+```bat
+@echo off
+start "" /min cmd /c C:\bnet-<game>-delay.bat
+.\Battle.net.exe --exec="launch <code>" battlenet://<code>
+```
 
-## Discovery details
-
-Scans home and user-owned writable mounted storage, follows configured Steam library and prefix
-references, and deduplicates symlinks. Default output shows brief progress, a
-discovery summary and one result per game, even when linking multiple profiles.
-Verbose output includes per-profile results, scan roots,
-directory progress, discovered clients and prefixes, and metadata diagnostics.
-Large `Data` and `indices` directories beside
-`.build.info`, Steam runtimes, `.bak` backups, and common development/browser
-caches are skipped. Versioned Battle.net directories remain searchable. Shortcut
-executable paths and prefix overrides are followed outside scan roots, including
-prefixes with symlinked `drive_c` folders. A launcher installed outside its prefix
-is associated through that shortcut's prefix override or existing app-ID prefix
-in a Steam library. Windows library paths are ignored by the Linux scanner.
-Flatpak runtime/repository trees and Trash are excluded. Use `--scan-root` to include storage
-excluded by default. Shortcuts are added to every local Steam user profile
-(`userdata/<account id>`) of each Steam client.
-Shortcuts are named after the game's install folder. Versions of one game that share
-a folder (World of Warcraft's `_retail_`, `_classic_era_`, `_forever_`, …) are named
-after their version folder, matched through its `.flavor.info`, e.g. "World of Warcraft
-Forever" or "World of Warcraft Retail". Look-alikes with no version folder
-get the product code added. Repeated runs preserve managed shortcuts and their IDs, artwork and
-settings, and rename them in place if the title changed.
-Existing unrelated shortcuts remain untouched. Writes are atomic with an initial
-backup of each Steam file. No downloads, services, extra prefixes or administrator access.
-
-Requires an existing, signed-in Battle.net in a Proton prefix. Game discovery reads installed/playable records from the
-Agent's `product.db`, resolving custom Windows drives through the prefix's
-`dosdevices` mappings. Configuration entries with `InstallPath` and active
-`.build.info` metadata are a fallback. Missing paths and unreadable databases
-are reported with `--verbose`. A game absent from both sources cannot yet be linked.
-The launch scripts never kill Battle.net or interrupt updates. Long updates may
-still require pressing Play.
-
-Core functionality is in `bnet_deck_link.core`, separate from the CLI.
-Run tests: `python3 -m unittest discover -s tests`. Development checks are
-configured in `pyproject.toml`: `ruff check bnet_deck_link tests`,
-`ruff format --check bnet_deck_link tests`, and `mypy bnet_deck_link`.
-These tools are optional development dependencies, not runtime dependencies.
-Licensed under MIT.
+On a cold start Battle.net is still signing in when the first request arrives and
+only selects the game, so `bnet-<game>-delay.bat` sends it again after the delay.
+Battle.net stays the foreground process, so Steam treats it as the running game.
 
 Battle.net only accepts launch codes in its own spelling (`WoWF`, not `wowf`), while
-`product.db` stores them in lower case, so the tool keeps a short list of spellings
-(`LAUNCH_CODES` in `bnet_deck_link/core.py`). Other codes are passed as stored; if a
+its `product.db` stores them in lower case. Known spellings are listed in
+`LAUNCH_CODES` in `bnet_deck_link/discovery.py`; other codes are used as stored. If a
 new game opens Battle.net without starting, add its code there.
+
+## What it finds and changes
+
+- **Steam**: installations in your home folder and on user-owned mounted storage,
+  plus their library folders. Shortcuts go into every local Steam user profile.
+- **Battle.net**: the prefix of each Battle.net shortcut in Steam, including a
+  Battle.net installed outside the prefix (for example `~/Battle.net`).
+- **Games**: the installed games in Battle.net's `product.db` (with `Battle.net.config`
+  as a fallback), resolving custom Windows drives through the prefix.
+- **Names**: the game's install folder. Versions sharing a folder are named after their
+  version folder, e.g. "World of Warcraft Forever" for `_forever_`; look-alikes
+  without one get their product ID added.
+
+Shortcuts are recognised by their launch options and updated in place on later runs,
+keeping their ID, artwork and settings. Other shortcuts are never touched. Every
+change is validated before anything is written, writes are atomic, and the first
+change to a Steam file keeps the original as `<file>.bak`.
+
+## Development
+
+```sh
+python3 -m unittest discover -s tests
+```
+
+`pyproject.toml` configures optional checks: `ruff check`, `ruff format --check` and
+`mypy`. Code layout:
+
+- `bnet_deck_link/discovery.py` – finds Steam, Battle.net prefixes and games (read-only)
+- `bnet_deck_link/shortcuts.py` – creates, updates, removes and reports shortcuts
+- `bnet_deck_link/steam.py` – closes and restarts Steam around writes
+- `bnet_deck_link/vdf.py`, `textvdf.py`, `products.py` – Steam and Battle.net file formats
+
+Licensed under MIT.

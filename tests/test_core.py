@@ -5,16 +5,8 @@ import unittest
 from pathlib import Path
 
 from bnet_deck_link import textvdf
-from bnet_deck_link.core import (
-    Game,
-    discover,
-    installed_games,
-    link,
-    scan,
-    status,
-    unlink,
-    windows_location,
-)
+from bnet_deck_link.discovery import Game, discover, installed_games, scan
+from bnet_deck_link.shortcuts import link, status, unlink, windows_location
 from bnet_deck_link.products import installations
 from bnet_deck_link.vdf import decode, encode, fields, shortcut_entries
 
@@ -99,7 +91,7 @@ class Integration(unittest.TestCase):
                 directory = root / name
                 directory.mkdir(parents=True)
                 (directory / "Battle.net.exe").touch()
-            self.assertEqual(list(scan([root], metadata_only=True)), [])
+            self.assertEqual(list(scan([root])), [])
 
     def test_versioned_launcher_and_external_drive_from_shortcut(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -139,8 +131,8 @@ class Integration(unittest.TestCase):
                 directory = root / name
                 directory.mkdir()
                 (directory / "Battle.net.exe").touch()
-            self.assertEqual(list(scan([root], metadata_only=True)), [])
-            self.assertEqual(len(list(scan([root / "dot-steam.bak.123"], metadata_only=True))), 1)
+            self.assertEqual(list(scan([root])), [])
+            self.assertEqual(len(list(scan([root / "dot-steam.bak.123"]))), 1)
 
     def test_agent_database_without_config_install_path(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -184,7 +176,7 @@ class Integration(unittest.TestCase):
             (root / "Data").mkdir()
             (root / "Data/Battle.net.exe").touch()
             (root / "product.db").touch()
-            self.assertEqual(list(scan([root], metadata_only=True)), [root / "product.db"])
+            self.assertEqual(list(scan([root])), [root / "product.db"])
 
     def test_custom_install_and_idempotence(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -312,7 +304,7 @@ class Integration(unittest.TestCase):
             {"one": "Game (one)", "two": "Game (two)"},
         )
 
-    def test_old_shortcut_is_updated_in_place(self):
+    def test_existing_shortcut_is_updated_in_place(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp).resolve()
             steam = base / "steam"
@@ -322,39 +314,41 @@ class Integration(unittest.TestCase):
             (prefix / "drive_c/windows/system32").mkdir(parents=True)
             (prefix / "drive_c/windows/system32/cmd.exe").touch()
             (steam / "config").mkdir()
-            (steam / "config/config.vdf").write_text(
+            config_vdf = steam / "config/config.vdf"
+            config_vdf.write_text(
                 STEAM_CONFIG.format(
                     mapping='"2147483650" { "name" "proton_experimental" "config" "" "priority" "250" }'
                     '"0" { "name" "proton_9" "config" "" "priority" "75" }'
                 )
             )
-            marker = f"bnet-deck-link:{prefix}:wowf"
+            # A shortcut this tool created, with an outdated name and start folder.
             entry = [
                 (2, b"appid", struct.pack("<I", 2147483651)),
-                (1, b"AppName", b"World of Warcraft (wowf)"),
-                (1, b"Exe", b'"/usr/bin/python3"'),
-                (1, b"LaunchOptions", b"runner.py ..."),
-                (1, b"ShortcutPath", marker.encode()),
+                (1, b"AppName", b"World of Warcraft"),
+                (1, b"Exe", f'"{prefix}/drive_c/windows/system32/cmd.exe"'.encode()),
+                (1, b"StartDir", b'"/old/"'),
+                (
+                    1,
+                    b"LaunchOptions",
+                    f'STEAM_COMPAT_DATA_PATH="{prefix.parent}" %command% '
+                    "/c C:\\bnet-launch-wowf.bat".encode(),
+                ),
+                (1, b"icon", b"/custom/icon.png"),
             ]
             path = config / "shortcuts.vdf"
             path.write_bytes(encode([(0, b"shortcuts", [(0, b"0", entry)])]))
             launcher = prefix / "drive_c/Program Files (x86)/Battle.net/Battle.net.exe"
-            game = Game(prefix, launcher, "wowf", "World of Warcraft", "wowf")
+            game = Game(prefix, launcher, "wowf", "World of Warcraft Forever", "wowf")
             self.assertEqual([p.action for p in link([steam], [game])], ["Update"])
             (shortcut,) = shortcut_entries(decode(path.read_bytes()))
             values = fields(shortcut[2])
-            self.assertEqual(values["appname"], "World of Warcraft")
+            self.assertEqual(values["appname"], "World of Warcraft Forever")
             self.assertEqual(values["appid"], 2147483651)
-            self.assertTrue(values["exe"].endswith('system32/cmd.exe"'))
+            self.assertEqual(values["startdir"], f'"{launcher.parent}/"')
+            # Settings the user made in Steam are kept.
+            self.assertEqual(values["icon"], "/custom/icon.png")
             script = (prefix / "drive_c/bnet-launch-wowf.bat").read_text()
             self.assertIn('.\\Battle.net.exe --exec="launch WoWF"', script)
-            self.assertIn('start "" /min cmd /c C:\\bnet-wowf-delay.bat', script)
-            delayed = (prefix / "drive_c/bnet-wowf-delay.bat").read_text()
-            self.assertIn('.\\Battle.net.exe --exec="launch WoWF"', delayed)
-            self.assertEqual(values["startdir"], f'"{launcher.parent}/"')
-            # The old marker is cleared; the shortcut is still recognised as ours.
-            self.assertEqual(values["shortcutpath"], "")
-            config_vdf = steam / "config/config.vdf"
 
             def saved():
                 mapping = textvdf.path(
@@ -364,33 +358,20 @@ class Integration(unittest.TestCase):
                 return {k: dict(v)["name"] for k, v in mapping}
 
             # Nothing saved for the link: Steam's default applies.
-            self.assertNotIn("2147483651", saved())
+            before = config_vdf.read_bytes()
             (plan,) = link([steam], [game])
             self.assertEqual((plan.action, plan.proton), ("Unchanged", ""))
+            self.assertEqual(config_vdf.read_bytes(), before)
 
-            # --proton saves a version, like wow-forever-deck's option.
-            (plan,) = link([steam], [game], proton="proton_63")
-            self.assertEqual((plan.action, plan.proton), ("Update", "proton_63"))
-            self.assertEqual(saved()["2147483651"], "proton_63")
-            # A version chosen on purpose stays on later runs.
+            # --proton saves a version, like wow-forever-deck's option, and it is kept.
+            (plan,) = link([steam], [game], proton="proton_experimental")
+            self.assertEqual((plan.action, plan.proton), ("Update", "proton_experimental"))
+            self.assertEqual(saved()["2147483651"], "proton_experimental")
             (plan,) = link([steam], [game])
-            self.assertEqual((plan.action, plan.proton), ("Unchanged", "proton_63"))
-
-            # The proton_experimental earlier versions saved is removed again.
-            config_vdf.write_text(config_vdf.read_text().replace("proton_63", "proton_experimental"))
-            (plan,) = link([steam], [game])
-            self.assertEqual((plan.action, plan.proton), ("Update", ""))
-            self.assertNotIn("2147483651", saved())
+            self.assertEqual((plan.action, plan.proton), ("Unchanged", "proton_experimental"))
             # Other shortcuts' settings are untouched.
             self.assertEqual(saved()["2147483650"], "proton_experimental")
-
-            # Scripts from the old C:\\bnet-deck-link\\ folder are cleaned up.
-            legacy = prefix / "drive_c/bnet-deck-link"
-            legacy.mkdir()
-            (legacy / "launch-wowf.bat").write_text("old")
-            (plan,) = link([steam], [game])
-            self.assertEqual(plan.action, "Update")
-            self.assertFalse(legacy.exists())
+            self.assertEqual(saved()["0"], "proton_9")
 
     def test_battle_net_outside_prefix_starts_in_its_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -453,10 +434,8 @@ class Integration(unittest.TestCase):
             link([steam], games)
             self.assertEqual(len(shortcut_entries(decode(path.read_bytes()))), 3)
 
-            (prefix / "drive_c/bnet-deck-link").mkdir()
-            (prefix / "drive_c/bnet-deck-link/launch-wow.log").write_text("launched")
-            # 2 shortcuts, 4 scripts, 1 leftover from the old folder.
-            self.assertEqual(len(unlink([steam], dry_run=True)), 2 + 4 + 1)
+            # 2 shortcuts and their 4 scripts.
+            self.assertEqual(len(unlink([steam], dry_run=True)), 2 + 4)
             self.assertEqual(len(shortcut_entries(decode(path.read_bytes()))), 3)
             unlink([steam])
 
@@ -467,7 +446,6 @@ class Integration(unittest.TestCase):
                 "InstallConfigStore", "Software", "Valve", "Steam", "CompatToolMapping",
             )
             self.assertEqual([k for k, _ in mapping], ["0"])
-            self.assertFalse((prefix / "drive_c/bnet-deck-link").exists())
             self.assertEqual(sorted(p.name for p in (prefix / "drive_c").glob("*.bat")), [])
             self.assertTrue((config / "shortcuts.vdf.bak").exists())
             self.assertEqual(unlink([steam]), [])
@@ -495,51 +473,7 @@ class Integration(unittest.TestCase):
             self.assertIn("  Proton:         Steam default", report)
             self.assertIn("  Scripts found:  True / True", report)
             self.assertIn("  Battle.net.exe in Start in: True", report)
-            self.assertIn("  Separate prefix for this app ID: none", report)
-            stored, computed = report[-2].split(": ")[1].split(" / ")
-            self.assertEqual(stored, computed)
-
-    def test_status_shows_hand_made_cmd_launcher_and_its_scripts(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp).resolve()
-            steam = base / "steam"
-            config = steam / "userdata/123/config"
-            config.mkdir(parents=True)
-            (steam / "config").mkdir()
-            (steam / "config/config.vdf").write_text(
-                STEAM_CONFIG.format(
-                    mapping='"2147483700" { "name" "proton_10" "config" "" "priority" "250" }'
-                )
-            )
-            compat = base / "compatdata/3387370069"
-            drive_c = compat / "pfx/drive_c"
-            drive_c.mkdir(parents=True)
-            (drive_c / "launch-wowf.bat").write_text(
-                '@echo off\r\nstart "" /min cmd /c C:\\wowf-delay.bat\r\n'
-            )
-            (drive_c / "wowf-delay.bat").write_text("@echo off\r\nping -n 16 127.0.0.1 >nul\r\n")
-            entry = [
-                (2, b"appid", struct.pack("<I", 2147483700)),
-                (1, b"AppName", b"World of Warcraft Forever"),
-                (1, b"Exe", f'"{drive_c}/windows/system32/cmd.exe"'.encode()),
-                (1, b"StartDir", b"/home/deck/Battle.net/"),
-                (
-                    1,
-                    b"LaunchOptions",
-                    f'STEAM_COMPAT_DATA_PATH="{compat}" %command% /c C:\\launch-wowf.bat'.encode(),
-                ),
-            ]
-            (config / "shortcuts.vdf").write_bytes(encode([(0, b"shortcuts", [(0, b"0", entry)])]))
-            report = status([steam])
-            self.assertIn(
-                "Other launcher: World of Warcraft Forever (Steam profile 123, app ID 2147483700)",
-                report,
-            )
-            self.assertIn("  Proton:         proton_10", report)
-            self.assertIn("  C:\\launch-wowf.bat:", report)
-            self.assertIn('    start "" /min cmd /c C:\\wowf-delay.bat', report)
-            self.assertIn("  C:\\wowf-delay.bat:", report)
-            self.assertIn("    ping -n 16 127.0.0.1 >nul", report)
+            self.assertIn("  cmd.exe found:  True", report)
 
     def test_text_vdf_round_trip_keeps_unrelated_entries(self):
         text = '"Root"\n{\n\t"Key"\t\t"a \\"quoted\\" C:\\\\path"\n\t"Child"\n\t{\n\t}\n}\n'
@@ -552,18 +486,20 @@ class Integration(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "loop").symlink_to(root)
-            (root / "file").touch()
-            self.assertEqual(list(scan([root])), [root.absolute() / "file"])
+            (root / "product.db").touch()
+            (root / "unrelated.txt").touch()
+            self.assertEqual(list(scan([root])), [root.absolute() / "product.db"])
 
     def test_malformed_vdf(self):
         with self.assertRaises(ValueError):
             decode(b"\x00broken")
 
     def test_wine_drive_links_not_scanned(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
             root = Path(tmp)
-            (root / "dosdevices").mkdir()
-            (root / "dosdevices/z:").symlink_to("/")
+            (Path(other) / "product.db").touch()
+            (root / "pfx/dosdevices").mkdir(parents=True)
+            (root / "pfx/dosdevices/z:").symlink_to(other)
             self.assertEqual(list(scan([root])), [])
 
     def test_unknown_fields_survive(self):

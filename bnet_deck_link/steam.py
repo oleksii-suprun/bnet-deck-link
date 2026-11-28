@@ -100,18 +100,20 @@ def reopen(launcher: list[str]) -> None:
     if not flatpak and shutil.which("systemd-run") and os.environ.get("XDG_RUNTIME_DIR"):
         unit = f"app-steam-{secrets.token_hex(4)}.scope"
         scoped = ["systemd-run", "--user", "--scope", "--quiet", f"--unit={unit}", "--"]
-        detached(scoped + launcher)
-        # If the user session manager refuses the scope, fall back to a plain start.
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            if running():
-                return
-            time.sleep(0.5)
+        process = detached(scoped + launcher)
+        try:
+            # systemd-run fails at once if the session refuses the scope; otherwise it
+            # becomes Steam itself and keeps running.
+            if process.wait(timeout=3) != 0:
+                detached(launcher)
+        except subprocess.TimeoutExpired:
+            pass
+        return
     detached(launcher)
 
 
-def detached(command: list[str]) -> None:
-    subprocess.Popen(
+def detached(command: list[str]) -> subprocess.Popen[bytes]:
+    return subprocess.Popen(
         command,
         start_new_session=True,
         stdout=subprocess.DEVNULL,

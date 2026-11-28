@@ -1,3 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bnet-deck-link"
+version = "1.0.0"
+description = "Add installed Battle.net games to the Steam library on Linux and Steam Deck"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+bnet-deck-link = "bnet_deck_link.__main__:main"
+
+[tool.setuptools]
+packages = ["bnet_deck_link"]
+
 [tool.ruff]
 target-version = "py310"
 line-length = 100

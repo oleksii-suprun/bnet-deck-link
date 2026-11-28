@@ -5,7 +5,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from bnet_deck_link.__main__ import main
-from bnet_deck_link.core import Game, LinkResult
+from bnet_deck_link.discovery import Game
+from bnet_deck_link.shortcuts import LinkResult
 
 
 class Output(unittest.TestCase):
