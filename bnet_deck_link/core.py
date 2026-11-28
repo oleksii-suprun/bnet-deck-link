@@ -491,11 +491,6 @@ def script_paths(prefix: Path, product: str) -> tuple[Path, Path]:
     return drive_c / f"bnet-launch-{product}.bat", drive_c / f"bnet-{product}-delay.bat"
 
 
-def hidden_launcher(prefix: Path, product: str) -> Path:
-    """Leftover of the removed --hide-console experiment; deleted when relinking."""
-    return prefix / "drive_c" / f"bnet-launch-{product}.vbs"
-
-
 def legacy_scripts(prefix: Path, product: str) -> list[Path]:
     folder = prefix / "drive_c" / SCRIPT_FOLDER
     names = (f"launch-{product}.bat", f"delay-{product}.bat", f"launch-{product}.log")
@@ -611,8 +606,8 @@ def compat_plan(
 
 
 MANAGED = re.compile(
-    r'STEAM_COMPAT_DATA_PATH="([^"]+)" %command% (?:/c )?C:\\'
-    r"(?:bnet-launch-|" + re.escape(SCRIPT_FOLDER) + r"\\launch-)([A-Za-z0-9_-]+)\.(?:bat|vbs)"
+    r'STEAM_COMPAT_DATA_PATH="([^"]+)" %command% /c C:\\'
+    r"(?:bnet-launch-|" + re.escape(SCRIPT_FOLDER) + r"\\launch-)([A-Za-z0-9_-]+)\.bat"
 )
 
 
@@ -647,10 +642,6 @@ def link(
             if current != data:
                 writes.append((path, current, data))
                 stale.add(game)
-        leftover = hidden_launcher(game.prefix, game.product)
-        if leftover.is_file():
-            writes.append((leftover, leftover.read_bytes(), None))
-            stale.add(game)
         for path in legacy_scripts(game.prefix, game.product):
             writes.append((path, path.read_bytes(), None))
             stale.add(game)
@@ -814,11 +805,7 @@ def unlink(steam: Sequence[Path], *, dry_run: bool = False) -> list[str]:
                     mapping[:] = kept_mapping
                     writes.append((config, raw, textvdf.dumps(tree).encode()))
     for prefix, product in sorted(products):
-        for script in [
-            *script_paths(prefix, product),
-            hidden_launcher(prefix, product),
-            *legacy_scripts(prefix, product),
-        ]:
+        for script in [*script_paths(prefix, product), *legacy_scripts(prefix, product)]:
             if script.is_file():
                 writes.append((script, script.read_bytes(), None))
                 removed.append(f"Launch script {script}")
@@ -871,7 +858,7 @@ def status(steam: Sequence[Path]) -> list[str]:
                     f"  Start in:       {values.get('startdir', '')}",
                     f"  Launch options: {values.get('launchoptions', '')}",
                     f"  Proton:         {tools.get(appid) or 'Steam default'}",
-                    f"  Target found:   {Path(str(values.get('exe', '')).strip(chr(34))).is_file()}",
+                    f"  cmd.exe found:  {(prefix / 'drive_c/windows/system32/cmd.exe').is_file()}",
                     f"  Scripts found:  {launch.is_file()} / {delayed.is_file()}",
                     f"  Battle.net.exe in Start in: {(Path(start) / 'Battle.net.exe').is_file()}",
                     *id_checks(values, root),

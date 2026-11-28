@@ -428,43 +428,6 @@ class Integration(unittest.TestCase):
                 b'.\\Battle.net.exe --exec="launch WoWF"\r\n',
             )
 
-    def test_hidden_console_experiment_is_switched_back(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp).resolve()
-            steam = base / "steam"
-            config = steam / "userdata/123/config"
-            config.mkdir(parents=True)
-            compat = base / "compatdata/2147483650"
-            system32 = compat / "pfx/drive_c/windows/system32"
-            system32.mkdir(parents=True)
-            (system32 / "cmd.exe").touch()
-            folder = base / "Battle.net"
-            folder.mkdir()
-            (folder / "Battle.net.exe").touch()
-            drive_c = compat / "pfx/drive_c"
-            (drive_c / "bnet-launch-wowf.vbs").write_text("hidden launcher")
-            entry = [
-                (2, b"appid", struct.pack("<I", 2147483651)),
-                (1, b"AppName", b"World of Warcraft"),
-                (1, b"Exe", f'"{system32}/wscript.exe"'.encode()),
-                (
-                    1,
-                    b"LaunchOptions",
-                    f'STEAM_COMPAT_DATA_PATH="{compat}" %command% C:\\bnet-launch-wowf.vbs'.encode(),
-                ),
-            ]
-            path = config / "shortcuts.vdf"
-            path.write_bytes(encode([(0, b"shortcuts", [(0, b"0", entry)])]))
-            game = Game(compat / "pfx", folder / "Battle.net.exe", "wowf", "World of Warcraft", "wowf")
-            self.assertEqual([p.action for p in link([steam], [game])], ["Update"])
-            (shortcut,) = shortcut_entries(decode(path.read_bytes()))
-            values = fields(shortcut[2])
-            self.assertEqual(values["appid"], 2147483651)
-            self.assertEqual(values["exe"], f'"{system32}/cmd.exe"')
-            self.assertTrue(values["launchoptions"].endswith("/c C:\\bnet-launch-wowf.bat"))
-            self.assertFalse((drive_c / "bnet-launch-wowf.vbs").exists())
-            self.assertTrue((drive_c / "bnet-wowf-delay.bat").exists())
-
     def test_remove_undoes_link_and_keeps_everything_else(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp).resolve()
